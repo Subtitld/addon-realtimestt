@@ -1,0 +1,4 @@
+# Pure-Python wheels the Haiku zip carries in bin/lib (tools/build_haiku.py).
+# Everything native comes from the Haiku packages manifest.json lists.
+faster-whisper==1.2.1
+tqdm

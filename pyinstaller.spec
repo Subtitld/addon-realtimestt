@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for the Subtitld RealtimeSTT add-on.
+"""PyInstaller spec for the Subtitld live Whisper add-on (id realtimestt).
 
 Produces `dist/realtimestt-addon/` — the launcher binary
-(`realtimestt-addon`, `.exe` on Windows) plus RealtimeSTT / faster-whisper /
-CTranslate2 and their runtime data. Communication is over stdio, so it's a
+(`realtimestt-addon`, `.exe` on Windows) plus faster-whisper, CTranslate2,
+tokenizers and onnxruntime (Silero VAD), and the model pins. Communication is over stdio, so it's a
 console app with no window.
 
     pip install -e '.[build]'
@@ -25,11 +25,10 @@ from PyInstaller.utils.hooks import collect_all
 
 SPEC_ROOT = Path(SPECPATH).resolve()
 
-# RealtimeSTT / faster-whisper load native libs and data files lazily; collect
-# their packages wholesale so nothing is missing at runtime.
-# silero_vad ships the ONNX VAD models RealtimeSTT looks up at recorder start.
-BUNDLED_PACKAGES = ('RealtimeSTT', 'faster_whisper', 'ctranslate2', 'webrtcvad',
-                    'tokenizers', 'onnxruntime', 'silero_vad')
+# faster-whisper (its Silero VAD ONNX model among its data) and CTranslate2
+# load native libraries and data files lazily; collect them wholesale so
+# nothing is missing at runtime.
+BUNDLED_PACKAGES = ('faster_whisper', 'ctranslate2', 'tokenizers', 'onnxruntime')
 
 # collect_all() only *warns* for a package that isn't installed, so a missing
 # dependency used to produce a bundle that failed at runtime. Fail the build.
@@ -50,13 +49,15 @@ for pkg in BUNDLED_PACKAGES:
         # PyInstaller resolves what it can.
         pass
 
+datas.append((str(SPEC_ROOT / 'realtimestt_addon' / 'models.json'), 'realtimestt_addon'))
+
 a = Analysis(
     [str(SPEC_ROOT / 'realtimestt_addon' / '__main__.py')],
     pathex=[str(SPEC_ROOT)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[str(SPEC_ROOT / 'hooks')],   # local hook-webrtcvad.py override
+    hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
@@ -66,6 +67,10 @@ a = Analysis(
         # setuptools; bundled, PyInstaller's pkg_resources runtime hook then
         # crashes before the add-on starts (seen on the macOS runner).
         'pkg_resources',
+        # faster-whisper imports these, and the add-on stands in for both
+        # (engine.py): it reads the host's WAVs and downloads models itself.
+        'av', 'huggingface_hub',
+        'torch', 'torchaudio', 'scipy', 'sympy',
         # No GUI toolkit is used — keep the bundle lean.
         'PySide6', 'PyQt6', 'PyQt5',
         'tkinter', 'Tkinter', '_tkinter',

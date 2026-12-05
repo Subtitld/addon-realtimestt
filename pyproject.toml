@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "subtitld-addon-realtimestt"
-version = "0.1.2"
-description = "Subtitld add-on: recording-based ASR via RealtimeSTT (faster-whisper + VAD)"
+version = "26.12.1"
+description = "Subtitld add-on: live and file speech-to-text with faster-whisper and Silero VAD"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [
@@ -13,13 +13,15 @@ authors = [
 ]
 requires-python = ">=3.10"
 dependencies = [
-    # Upper-bounded: an unpinned rebuild already pulled a newer torch and grew
-    # the bundle, and the release asset must stay under GitHub's 2 GiB cap.
-    "RealtimeSTT[faster-whisper]>=1.0.2,<2",
-    # RealtimeSTT >= 1.0 made Silero VAD an optional extra and loads its ONNX
-    # models from the installed silero_vad package. Without it the recorder
-    # falls back to torch.hub, which prompts on stdin and eats a host frame.
-    "silero-vad[onnx-cpu]>=6.2.1",
+    # faster-whisper's own transcription loop on CTranslate2. Its PyAV and
+    # huggingface_hub imports are stood in for (engine.py): the add-on reads
+    # the host's 16 kHz WAVs and downloads the models itself, so neither ships.
+    "faster-whisper==1.2.1",
+    "ctranslate2>=4.4,<5",
+    "tokenizers>=0.13,<1",
+    "onnxruntime>=1.14,<2",   # Silero VAD, which faster-whisper ships as ONNX
+    "numpy",
+    "tqdm",
 ]
 
 [project.optional-dependencies]
@@ -35,3 +37,6 @@ realtimestt-addon = "realtimestt_addon.__main__:main"
 
 [tool.setuptools]
 packages = ["realtimestt_addon"]
+
+[tool.setuptools.package-data]
+realtimestt_addon = ["models.json"]
