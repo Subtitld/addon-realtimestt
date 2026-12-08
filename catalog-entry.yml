@@ -1,12 +1,12 @@
-# Catalog entry for RealtimeSTT — paste into the `addons:` list of
+# Catalog entry for the live Whisper add-on (id realtimestt) — paste into the `addons:` list of
 # `addons.yml` in the Subtitld/addons-catalog repo. `id` matches the
 # manifest.json id inside the release zip; `repo` is the GitHub repo name.
 # After a GitHub Release is cut here, addons-catalog regenerates catalog.json.
 
   - id: realtimestt
     repo: addon-realtimestt
-    display_name: RealtimeSTT
-    summary: Recording-based speech-to-text (faster-whisper + VAD) for Record mode.
+    display_name: Live Whisper (faster-whisper)
+    summary: Offline speech-to-text with Whisper on faster-whisper, live for Record mode and for imported audio.
     tasks: [asr.transcribe, asr.stream]
     languages: [en, en-us, pt, pt-br, es, fr, de, it, nl, ru, zh, ja, ko]
     license: MIT

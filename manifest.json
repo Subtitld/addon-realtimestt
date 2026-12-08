@@ -1,9 +1,9 @@
 {
   "manifest_version": 1,
   "id": "realtimestt",
-  "version": "0.1.2",
-  "display_name": "RealtimeSTT",
-  "summary": "Recording-based speech-to-text via RealtimeSTT (faster-whisper + VAD). Built for Subtitld's Record mode; also transcribes imported audio. GPU-accelerated when available.",
+  "version": "26.12.1",
+  "display_name": "Live Whisper (faster-whisper)",
+  "summary": "Speech-to-text with Whisper on faster-whisper, offline: text appears while someone speaks in Subtitld's Record mode, and each phrase is written once they pause. Also transcribes imported audio. Uses an NVIDIA GPU when one is set up. The chosen model (78 MB to 3.1 GB) downloads the first time it is needed. Formerly the RealtimeSTT add-on.",
   "author": "Subtitld",
   "homepage": "https://github.com/Subtitld/addon-realtimestt",
   "license": "MIT",
@@ -11,15 +11,57 @@
   "protocol": 1,
   "startup_timeout_sec": 20,
   "request_timeout_sec": 900,
-  "platforms": ["linux", "macos", "windows"],
-  "tasks": ["asr.transcribe", "asr.stream"],
+  "platforms": [
+    "linux",
+    "macos",
+    "windows",
+    "haiku"
+  ],
+  "haiku_packages": [
+    "python3.14",
+    "numpy_python3.14",
+    "ctranslate2_python3.14",
+    "tokenizers_python3.14",
+    "onnxruntime_python3.14"
+  ],
+  "tasks": [
+    "asr.transcribe",
+    "asr.stream"
+  ],
   "languages": [
-    "en", "pt", "pt-br", "es", "fr", "de", "it", "nl", "ru", "pl", "uk", "tr",
-    "ar", "zh", "ja", "ko", "hi", "id", "sv", "fi", "da", "no", "cs", "el",
-    "he", "ro", "hu", "ca", "th", "vi"
+    "en",
+    "pt",
+    "pt-br",
+    "es",
+    "fr",
+    "de",
+    "it",
+    "nl",
+    "ru",
+    "pl",
+    "uk",
+    "tr",
+    "ar",
+    "zh",
+    "ja",
+    "ko",
+    "hi",
+    "id",
+    "sv",
+    "fi",
+    "da",
+    "no",
+    "cs",
+    "el",
+    "he",
+    "ro",
+    "hu",
+    "ca",
+    "th",
+    "vi"
   ],
   "models": [],
-  "disk_required_mb": 500,
+  "disk_required_mb": 600,
   "ram_required_mb": 2048,
   "gpu": "optional",
   "config_schema": {
@@ -28,8 +70,18 @@
         "key": "model",
         "type": "select",
         "label": "Model",
-        "description": "faster-whisper model used by RealtimeSTT. Larger = more accurate but slower and heavier. Downloaded from Hugging Face on first use and cached.",
-        "options": ["tiny", "base", "small", "medium", "large-v3", "tiny.en", "base.en", "small.en", "medium.en"],
+        "description": "Whisper model, as faster-whisper's CTranslate2 conversion. Larger is more accurate but slower and heavier: tiny 78 MB, base 148 MB, small 486 MB, medium 1.5 GB, large-v3 3.1 GB; the .en ones are English only. Downloaded the first time it is needed.",
+        "options": [
+          "tiny",
+          "base",
+          "small",
+          "medium",
+          "large-v3",
+          "tiny.en",
+          "base.en",
+          "small.en",
+          "medium.en"
+        ],
         "default": "small"
       },
       {
@@ -37,7 +89,11 @@
         "type": "select",
         "label": "Device",
         "description": "Where inference runs. 'auto' uses CUDA when a compatible GPU is present, otherwise CPU.",
-        "options": ["auto", "cpu", "cuda"],
+        "options": [
+          "auto",
+          "cpu",
+          "cuda"
+        ],
         "default": "auto"
       },
       {
@@ -45,14 +101,20 @@
         "type": "select",
         "label": "Compute type",
         "description": "faster-whisper precision. 'default' lets the backend choose; 'int8' is fastest on CPU; 'float16' suits GPUs.",
-        "options": ["default", "int8", "int8_float16", "float16", "float32"],
+        "options": [
+          "default",
+          "int8",
+          "int8_float16",
+          "float16",
+          "float32"
+        ],
         "default": "default"
       },
       {
         "key": "realtime",
         "type": "bool",
         "label": "Stream interim results",
-        "description": "Emit refining partial text while a phrase is still being decoded. Turn off for a single final result per phrase.",
+        "description": "Show text while a phrase is still being spoken, replaced by its final text once the speaker pauses. Off: only the final text.",
         "default": true
       }
     ]
