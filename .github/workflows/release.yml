@@ -42,27 +42,6 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install PortAudio
-        # RealtimeSTT pulls PyAudio, which needs PortAudio headers to build on
-        # Linux/macOS. We never open a mic (use_microphone=False) but PyAudio
-        # must import. Windows PyAudio installs from a prebuilt wheel.
-        shell: bash
-        run: |
-          case "${{ runner.os }}" in
-            Linux) sudo apt-get update && sudo apt-get install -y portaudio19-dev ;;
-            macOS) brew install portaudio ;;
-          esac
-
-      - name: Install CPU-only torch (Linux)
-        # On Linux `pip install torch` pulls the CUDA build + nvidia libs
-        # (~3.8 GB bundle, over GitHub's 2 GiB release-asset limit). We only
-        # use torch for lightweight VAD — whisper runs on CTranslate2 — so the
-        # CPU wheel is plenty and keeps the bundle small. macOS/Windows already
-        # default to CPU torch.
-        if: runner.os == 'Linux'
-        shell: bash
-        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-
       - name: Install build deps
         shell: bash
         run: |
@@ -77,28 +56,42 @@ jobs:
         shell: bash
         run: pyinstaller pyinstaller.spec --noconfirm
 
-      - name: Verify the STT engine is bundled
-        # RealtimeSTT makes faster-whisper an optional extra; if the dependency
-        # or PyInstaller collection ever drops it, the add-on modulenotfounds at
-        # transcribe time. Fail the build here instead of shipping it.
+      - name: Verify the bundle
+        # faster-whisper and CTranslate2 in; PyAV, huggingface_hub and torch
+        # out (engine.py stands in for the first two; nothing uses torch).
         shell: bash
         run: |
-          for pkg in faster_whisper ctranslate2; do
-            if ! find dist/realtimestt-addon -iname "*${pkg}*" | grep -q .; then
+          for pkg in faster_whisper ctranslate2 onnxruntime tokenizers; do
+            if ! find dist/realtimestt-addon -maxdepth 2 -iname "${pkg}" | grep -q .; then
               echo "ERROR: ${pkg} missing from the bundle"; exit 1
             fi
           done
-          echo "faster_whisper + ctranslate2 present in bundle"
+          for pkg in av torch huggingface_hub; do
+            if find dist/realtimestt-addon -maxdepth 2 -iname "${pkg}" -type d | grep -q .; then
+              echo "ERROR: ${pkg} is in the bundle"; exit 1
+            fi
+          done
+          du -sh dist/realtimestt-addon
 
       - name: Self-test the frozen bundle
-        # Offline, no model: Silero VAD must load from the bundled silero_vad
-        # ONNX model (0.1.1 shipped without it and every recording failed),
-        # and multiprocessing helpers must start as helpers (freeze_support).
+        # Offline, no model: faster-whisper and CTranslate2 import, and Silero
+        # VAD runs from the ONNX model faster-whisper ships.
         shell: bash
         run: |
           exe=dist/realtimestt-addon/realtimestt-addon
           [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --self-test < /dev/null
+
+      - name: Prove the frozen bundle transcribes and streams
+        # tiny.en (78 MB) downloads through the add-on's own pinned download,
+        # then a recording and a live stream go through the protocol.
+        shell: bash
+        run: |
+          exe="$PWD/dist/realtimestt-addon/realtimestt-addon"
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          export REALTIMESTT_TEST_BINARY="$exe" REALTIMESTT_TEST_MODELS_DIR="$RUNNER_TEMP/models"
+          mkdir -p "$REALTIMESTT_TEST_MODELS_DIR"
+          python -m pytest -v -rs tests/test_installed.py
 
       - name: Stage release archive
         shell: bash
@@ -135,9 +128,70 @@ jobs:
             ${{ env.ARCHIVE_NAME }}.sha256
           if-no-files-found: error
 
+  build-haiku:
+    name: Build haiku-x86_64
+    runs-on: ubuntu-22.04
+    # Not frozen: on Haiku the add-on runs on HaikuPorts' Python, with numpy,
+    # CTranslate2, tokenizers and onnxruntime from the Haiku packages
+    # manifest.json lists (the last three are on hpkg.subtitld.org). The
+    # add-on and faster-whisper are pure Python, so the zip builds here; see
+    # tools/build_haiku.py.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build the Haiku zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=$(python tools/build_haiku.py)
+          echo "ARCHIVE_NAME=$(basename "$archive")" >> "$GITHUB_ENV"
+
+      - name: Assert the archive is complete
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, sys, zipfile
+          name = os.environ['ARCHIVE_NAME']
+          zf = zipfile.ZipFile(name)
+          names = set(zf.namelist())
+          manifest = json.loads(zf.read('manifest.json'))
+          problems = []
+          if manifest != json.load(open('manifest.json', encoding='utf-8')):
+              problems.append('manifest differs from the repo')
+          if not zf.getinfo(manifest['executable']).external_attr >> 16 & 0o111:
+              problems.append('launcher is not executable')
+          required = ['manifest.json', 'LICENSE', 'README.md', manifest['executable'],
+                      'realtimestt-addon/boot.py', 'realtimestt-addon/app/realtimestt_addon/__main__.py',
+                      'realtimestt-addon/app/realtimestt_addon/models.json',
+                      'realtimestt-addon/lib/faster_whisper/assets/silero_vad_v6.onnx']
+          problems += [f'missing {r}' for r in required if r not in names]
+          if problems:
+              sys.exit('FATAL: ' + '; '.join(problems))
+          print(f'{name}: {len(names)} entries, all required files present')
+          PY
+
+      - name: Checksum
+        shell: bash
+        run: |
+          python -c "import hashlib,os;p=os.environ['ARCHIVE_NAME'];print(hashlib.sha256(open(p,'rb').read()).hexdigest())" > "${ARCHIVE_NAME}.sha256"
+          cat "${ARCHIVE_NAME}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haiku-x86_64
+          path: |
+            ${{ env.ARCHIVE_NAME }}
+            ${{ env.ARCHIVE_NAME }}.sha256
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-haiku]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     steps:

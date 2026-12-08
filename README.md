@@ -1,139 +1,88 @@
-# addon-realtimestt
+# Live Whisper add-on for Subtitld (id `realtimestt`)
 
-A downloadable [Subtitld](https://subtitld.org) add-on providing speech-to-text
-with **[RealtimeSTT](https://github.com/KoljaB/RealtimeSTT)** (faster-whisper +
-WebRTC/Silero VAD).
+Offline speech-to-text for [Subtitld](https://subtitld.org) with
+[Whisper](https://github.com/openai/whisper) on
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2), and
+[Silero VAD](https://github.com/snakers4/silero-vad) to hear the pauses.
+Linux, macOS (Apple Silicon), Windows and Haiku.
 
-It serves the `asr.transcribe` task, so once installed it appears as a
-**Transcription engine** in Subtitld — in the **Audio ▸ Recording** tab (for
-Record mode) and in the **Import** panel (for whole-file transcription). During
-Record mode, Subtitld cuts the microphone into per-phrase clips and hands each
-one to this add-on; it transcribes and streams the text back.
+It serves two tasks:
 
-## Why an add-on
+- `asr.stream`, for Subtitld's **Record mode**: the host streams the
+  microphone, text appears while someone speaks, and each phrase is written,
+  timed, once they pause;
+- `asr.transcribe`, for the **Import** panel (a whole recording) or a phrase
+  the host cut.
 
-RealtimeSTT pulls in faster-whisper, CTranslate2, and (optionally) PyTorch —
-gigabytes of dependencies and models. Subtitld stays small and offers this as
-an opt-in download instead of bundling it.
+Until 0.1.2 this add-on wrapped the RealtimeSTT library, which brought
+PyTorch, PyAudio and SciPy along. 26.12.1 does the streaming itself on
+faster-whisper alone: the archive is about 130 MB instead of gigabytes, and
+it runs on Haiku too. The id stays `realtimestt`, so an installed copy
+updates in place and keeps its settings.
 
-## Install (for users)
+## Settings
 
-Once it's in the catalog: **Add-ons → Browse → RealtimeSTT → Install**, then
-pick it as the engine in **Audio ▸ Recording**. The chosen Whisper model
-downloads from Hugging Face on first use and is cached.
-
-## Configuration
-
-Exposed in the add-on's **Configure** dialog (delivered to the process as
-`<ID>_<KEY>` environment variables, where the id is uppercased with `-`→`_`):
-
-| Option | Default | Notes |
+| Setting | Default | |
 |---|---|---|
-| Model | `small` | faster-whisper model (`tiny`…`large-v3`, `.en` variants) |
-| Device | `auto` | `auto` picks CUDA when available, else CPU |
-| Compute type | `default` | `int8` fastest on CPU, `float16` on GPU |
-| Stream interim results | on | refining partials while decoding |
+| Model | `small` | `tiny` 78 MB, `base` 148 MB, `small` 486 MB, `medium` 1.5 GB, `large-v3` 3.1 GB; `.en` ones are English only |
+| Device | `auto` | `auto` uses an NVIDIA GPU when CTranslate2 finds CUDA, else the CPU |
+| Compute type | `default` | `int8` is fastest on a CPU, `float16` on a GPU |
+| Stream interim results | on | text while a phrase is still spoken; off: only each phrase's final text |
 
-## Layout
+Each comes from the request's `options`, else from `REALTIMESTT_<KEY>` as
+Subtitld sets it from Configure.
 
-```
-manifest.json            add-on manifest (id, tasks, config_schema, …)
-realtimestt_addon/       the protocol server package
-  __init__.py            id / version / protocol constants
-  __main__.py            hello + asr.transcribe over stdio, backed by RealtimeSTT
-pyproject.toml           packaging + console entry point
-pyinstaller.spec         builds dist/realtimestt-addon/
-tests/test_protocol.py   protocol conformance (no model needed)
-.github/workflows/       per-platform release build
-```
+The model downloads the first time it is needed, from Systran's CTranslate2
+conversions on Hugging Face, pinned to a revision with every file's sha256
+(`realtimestt_addon/models.json`, made by `tools/pin_models.py`), into
+Subtitld's model cache (`$SUBTITLD_MODELS_DIR/realtimestt/`). An interrupted
+download resumes; `HF_ENDPOINT` points it at a mirror.
 
-## Develop / test
+## How it works
 
-Exercise the full wire contract without downloading any model, via a fake seam:
+**Live (`asr.stream`).** The audio is kept from the end of the last phrase
+on, and a worker looks at it four times a second. Silero VAD finds the
+speech; a pause of 0.6 seconds ends a phrase (a stretch under 0.6 s stays
+with the next one: Whisper mishears a word alone), and a phrase is cut at
+its latest pause once it passes 25 seconds. Each phrase's text, from a full
+decode, goes to the host timed in seconds from the start of the stream.
+While a phrase is still being spoken, a quick greedy decode of it goes out
+about once a second. Stopping finishes the phrase in progress and answers
+with every phrase. A slow machine falls behind rather than dropping audio:
+it sends fewer interims, and the phrases still come out whole.
 
-```bash
-python tests/test_protocol.py        # or: python -m pytest tests/
-```
+**A recording (`asr.transcribe`).** faster-whisper's own transcription,
+with its VAD filter, one cue per segment, sent as it is found; a cancel
+stops between two.
 
-Run the add-on by hand:
+faster-whisper imports PyAV and huggingface_hub when it loads, and uses them
+only to decode files and download models, which the add-on does itself:
+empty stand-ins take their place (`engine.py`), so neither ships.
 
-```bash
-pip install -e .
-echo '{"id":"1","type":"asr.transcribe","params":{"audio_path":"clip.wav","language":"en","options":{}}}' \
-  | python -m realtimestt_addon
-```
+On Haiku the add-on runs on HaikuPorts' Python 3.14, with numpy and
+CTranslate2, tokenizers and onnxruntime from hpkg.subtitld.org. CTranslate2
+there has no fast int8 path (int8 decoded 4–5 times slower than float32), so
+on Haiku the int8 types and `default` run in float32. Live text is only
+practical there with `tiny` or `base`.
 
-Set `SUBTITLD_REALTIMESTT_FAKE=1` to bypass the model and echo a fixed
-transcript (what the test uses).
-
-## Build a release
-
-```bash
-pip install -e '.[build]'
-pyinstaller pyinstaller.spec --noconfirm      # → dist/realtimestt-addon/
-```
-
-Tag a version to have CI build all platforms and attach the zips + sha256 to a
-GitHub Release (`manifest.json` is placed at the archive root, where Subtitld's
-installer reads it):
+## Building
 
 ```bash
-git tag v0.1.0 && git push --tags
+pip install -e '.[build,dev]'
+pytest                                    # tests needing a model skip without tiny.en in the cache
+pyinstaller pyinstaller.spec --noconfirm
+dist/realtimestt-addon/realtimestt-addon --self-test
+REALTIMESTT_TEST_BINARY=$PWD/dist/realtimestt-addon/realtimestt-addon \
+REALTIMESTT_TEST_MODELS_DIR=~/.cache/subtitld/models pytest tests/test_installed.py
+python tools/build_haiku.py               # the Haiku zip (pure Python, builds anywhere)
 ```
 
-## Publish to the catalog
+The release workflow builds Linux, macOS and Windows, proves each frozen
+archive transcribes and streams with tiny.en, builds the Haiku zip, and
+publishes them on a tag `v<version>` matching `manifest.json`.
 
-Add [`catalog-entry.yml`](./catalog-entry.yml) to `addons.yml` in the
-**Subtitld/addons-catalog** repo. The catalog CI regenerates `catalog.json`,
-which Subtitld fetches from `https://subtitld.github.io/addons-catalog/catalog.json`.
+## Licence
 
-## Protocol
-
-| Direction | Frame |
-|---|---|
-| add-on → host | `{"type":"hello","protocol":1,"addon":"realtimestt","capabilities":[{"task":"asr.transcribe","languages":[…]}]}` |
-| host → add-on | `{"type":"ready","host":"<ver>"}` |
-| host → add-on | `{"id","type":"asr.transcribe","params":{"audio_path","language","options"}}` |
-| add-on → host | `{"id","type":"progress","value":0..1,"message"}` |
-| add-on → host | `{"id","type":"partial","data":{"start","end","text","speaker"}}` |
-| add-on → host | `{"id","type":"result","data":{"segments":[…]}}` |
-| add-on → host | `{"id","type":"error","code","message"}` |
-
-## Live streaming (`asr.stream`)
-
-Besides the per-file `asr.transcribe` task, this add-on serves the live
-`asr.stream` task. Subtitld keeps owning the microphone and streams 16 kHz PCM
-chunks (`asr.audio`) into an open session; the add-on runs a continuous
-RealtimeSTT recognizer and streams back interim (`final:false`) and committed
-(`final:true`) `partial` frames, ending with a `result` on `asr.stop`. Subtitld
-shows interim text separately and commits only finalized phrases to subtitles.
-
-```
-host → us   {"id":<sid>,"type":"asr.stream","params":{language,options,samplerate}}
-host → us   {"id":<sid>,"type":"asr.audio","data":{"pcm":"<base64 int16>"}}   (repeated)
-host → us   {"id":<sid>,"type":"asr.stop"}
-us → host   {"id":<sid>,"type":"partial","data":{start,end,text,speaker,final}}
-us → host   {"id":<sid>,"type":"result","data":{"segments":[…]}}
-```
-
-Test it without a model:
-
-```bash
-python tests/test_stream.py
-```
-
-## Notes & limitations
-
-- **Timing.** Streaming segments carry the recognized text; Subtitld bounds each
-  committed cue by the playhead (fed audio isn't word-timestamped). A trailing
-  phrase still in progress at `asr.stop` may be dropped rather than committed.
-- **PyInstaller packaging of torch/faster-whisper** is finicky and needs
-  per-platform validation on real hardware; the `.spec` collects the known
-  packages but expect to iterate on the first release.
-- First transcription of a session loads the model (seconds to a minute for
-  large models) — the manifest sets a generous `request_timeout_sec`.
-
-## License
-
-MIT. Bundles [RealtimeSTT](https://github.com/KoljaB/RealtimeSTT) (MIT) and
-faster-whisper (MIT); Whisper model weights are MIT (OpenAI).
+MIT. faster-whisper is MIT, CTranslate2 MIT, tokenizers Apache-2.0,
+onnxruntime MIT, Silero VAD MIT; the Whisper models are MIT (OpenAI),
+converted by Systran.
