@@ -80,3 +80,15 @@ def test_wavs_are_read_as_16k_mono(tmp_path):
     assert np.allclose(_read_wav(str(write_wav(tmp_path / 'a.wav', tone))), tone, atol=1e-4)
     stereo_44k = _read_wav(str(write_wav(tmp_path / 'b.wav', tone, rate=44100, channels=2)))
     assert abs(len(stereo_44k) - round(RATE * RATE / 44100)) <= 1 and stereo_44k.dtype == np.float32
+
+
+def test_tqdm_lock_starts_no_process():
+    """faster-whisper's tqdm bars must not make a multiprocessing lock: on macOS
+    that runs the frozen add-on again as a resource tracker (a hung session)."""
+    import multiprocessing.synchronize
+
+    import tqdm
+
+    import realtimestt_addon.engine  # noqa: F401
+    lock = tqdm.tqdm.get_lock()
+    assert not any(isinstance(lk, multiprocessing.synchronize.SemLock) for lk in getattr(lock, 'locks', [lock]))

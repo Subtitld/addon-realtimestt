@@ -400,4 +400,7 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    # A frozen add-on re-run as a multiprocessing helper runs that helper and exits.
+    import multiprocessing
+    multiprocessing.freeze_support()
     raise SystemExit(main())

@@ -23,6 +23,14 @@ for _name in ('av', 'huggingface_hub'):
     if _name not in sys.modules:
         sys.modules[_name] = types.ModuleType(_name)
 
+# faster-whisper builds tqdm bars even with progress off, and tqdm's default
+# lock is a multiprocessing one. On macOS that starts a resource tracker by
+# running sys.executable again, which in the frozen add-on is the add-on itself:
+# a second copy on the same stdin/stdout. A thread lock is all one process needs.
+import tqdm  # noqa: E402
+
+tqdm.tqdm.set_lock(threading.RLock())
+
 from faster_whisper import WhisperModel  # noqa: E402
 from faster_whisper.vad import VadOptions, get_speech_timestamps  # noqa: E402
 
