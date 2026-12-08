@@ -83,6 +83,7 @@ jobs:
           "$exe" --self-test < /dev/null
 
       - name: Prove the frozen bundle transcribes and streams
+        timeout-minutes: 40
         # tiny.en (78 MB) downloads through the add-on's own pinned download,
         # then a recording and a live stream go through the protocol.
         shell: bash
